@@ -10,20 +10,25 @@ The two numbers that decide the question are the next index to hand out and the
 highest index known to be used. They live here beside the gap limit they have
 to respect, so the decision is made once, by the package, rather than by every
 caller that needs a fresh address.
+
+The same rule read backwards recovers those two numbers from the chain: derive
+forward, match against the addresses a deposit was seen at, and stop where a
+scanner would. That is what :meth:`AddressLedger.scan` does, for a ledger whose
+state file is older than the last deposit or was never kept at all.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .addresses import AddressEncoder, get_encoder
+from .addresses import AddressEncoder, EvmAddress, P2TR, P2WPKH, get_encoder
 from .bip32 import HARDENED_OFFSET, ExtendedPublicKey
 from .errors import GapLimitError, LedgerError
 from .validate import Network
 
-__all__ = ["DEFAULT_GAP_LIMIT", "AddressLedger", "DepositAddress"]
+__all__ = ["DEFAULT_GAP_LIMIT", "AddressLedger", "DepositAddress", "ScanResult"]
 
 DEFAULT_GAP_LIMIT = 20
 
@@ -39,6 +44,8 @@ _KEY_NETWORKS: dict[str, Network] = {
 _TESTNET_PREFIX = "bitcoin-testnet-"
 _BITCOIN_PREFIX = "bitcoin-"
 
+_CASE_FOLDED_ENCODERS = (P2WPKH, P2TR, EvmAddress)
+
 
 @dataclass(frozen=True)
 class DepositAddress:
@@ -50,9 +57,43 @@ class DepositAddress:
     public_key: bytes
 
 
+@dataclass(frozen=True)
+class ScanResult:
+    """Which indexes of a branch were seen used, and where the scan stopped.
+
+    A scan sees only what was paid. An address that was issued and never used
+    leaves nothing on the chain to find, so a cursor rebuilt from a scan can
+    hand that address out a second time.
+    """
+
+    used: tuple[int, ...]
+    start: int
+    stopped_at: int
+    gap_limit: int
+    unmatched: tuple[str, ...] = ()
+
+    @property
+    def scanned(self) -> int:
+        """How many indexes were derived."""
+        return self.stopped_at - self.start
+
+    @property
+    def last_used(self) -> int | None:
+        """Highest index found used, if any."""
+        return self.used[-1] if self.used else None
+
+
 def _check_index(value: int, label: str) -> None:
     if not 0 <= value < HARDENED_OFFSET:
         raise LedgerError(f"{label} {value} is outside the non-hardened range")
+
+
+def _fold(encoder: AddressEncoder, address: str) -> str:
+    # bech32 and hex name the same output whatever their case, so an address
+    # copied from a node in either one has to match; Base58Check does not, and
+    # an encoder not known to fold is compared exactly rather than loosely.
+    text = address.strip()
+    return text.lower() if isinstance(encoder, _CASE_FOLDED_ENCODERS) else text
 
 
 def _encoder_network(name: str) -> Network:
@@ -241,6 +282,52 @@ class AddressLedger:
             self._last_used = index
         if index >= self._next_index:
             self._next_index = index + 1
+
+    def scan(
+        self,
+        seen: Iterable[str],
+        *,
+        start: int = 0,
+        gap_limit: int | None = None,
+    ) -> ScanResult:
+        """Find which indexes of this branch are among the addresses in *seen*.
+
+        Derivation runs forward from *start* and stops once ``gap_limit``
+        consecutive indexes match nothing, which is the rule the watching wallet
+        follows; raising the limit is what widens a rescan. Addresses no index
+        produced come back as ``unmatched``: they belong to another branch or
+        format, or they lie past where the scan stopped.
+
+        Nothing here moves the cursor. Pass ``result.last_used`` to
+        :meth:`mark_used` to continue the ledger from what the scan found.
+        """
+        limit = self._gap_limit if gap_limit is None else gap_limit
+        if limit < 1:
+            raise LedgerError(f"gap limit must be at least 1, got {limit}")
+        _check_index(start, "scan start")
+        wanted: dict[str, str] = {}
+        for address in seen:
+            wanted.setdefault(_fold(self._encoder, address), address.strip())
+        matched: set[str] = set()
+        used: list[int] = []
+        index = start
+        last_hit = start - 1
+        while index - last_hit <= limit and index < HARDENED_OFFSET:
+            key = _fold(self._encoder, self.address_at(index).address)
+            if key in wanted:
+                matched.add(key)
+                used.append(index)
+                last_hit = index
+            index += 1
+        return ScanResult(
+            used=tuple(used),
+            start=start,
+            stopped_at=index,
+            gap_limit=limit,
+            unmatched=tuple(
+                text for key, text in wanted.items() if key not in matched
+            ),
+        )
 
     def state(self) -> dict[str, Any]:
         """A JSON-safe snapshot :meth:`restore` can continue from."""

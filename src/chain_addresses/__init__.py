@@ -24,7 +24,7 @@ from .errors import (
     GapLimitError,
     LedgerError,
 )
-from .gap import DEFAULT_GAP_LIMIT, AddressLedger, DepositAddress
+from .gap import DEFAULT_GAP_LIMIT, AddressLedger, DepositAddress, ScanResult
 from .validate import Network, Reason, ValidationResult, validate_address
 
 __version__ = "0.1.0"
@@ -55,6 +55,7 @@ __all__ = [
     "P2TR",
     "P2WPKH",
     "Reason",
+    "ScanResult",
     "ValidationResult",
     "account_path",
     "chain_info",

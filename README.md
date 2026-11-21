@@ -215,11 +215,47 @@ ledger = AddressLedger.restore(store.load())
 another system, or an address a customer kept — and moves the cursor past it
 rather than handing it out a second time.
 
+## Rebuilding the cursor from a scan
+
+Those two integers are also the ones easiest to lose: a state file older than
+the last deposit, a process replaced without one, or addresses that were issued
+by something else entirely. What survives all three is the chain, so the cursor
+can be recovered from it. `scan()` derives the branch forward, matches each
+address against the ones a deposit was seen at, and stops by the same rule a
+watching wallet uses:
+
+```python
+result = ledger.scan(addresses_seen_on_chain)
+
+result.used          # (0, 3, 7): the indexes that received a deposit
+result.unmatched     # addresses no index produced: another branch, or too far out
+ledger.mark_used(result.used[-1])        # continue the ledger from what it found
+```
+
+Raising the limit is what widens the rescan, which is the recovery for having
+issued past the frontier: `ledger.scan(seen, gap_limit=200)` keeps deriving
+where a conforming scanner would have given up. `scanned` is how many indexes
+that took and `stopped_at` is the first one it did not derive, so a non-empty
+`unmatched` next to a `stopped_at` below those addresses is the trap, seen from
+the other side.
+
+A scan sees only what was paid for. An address that was issued and never used
+leaves nothing on the chain to find, so a cursor rebuilt this way can hand that
+address out again — harmless for the deposit, but not for a flow that treats
+one address as belonging to one customer. `scan()` moves nothing by itself: it
+returns what it found and leaves that decision to the caller.
+
+Matching is on the strings, after whitespace is stripped. bech32 and hex name
+the same output in any case and are compared without one, so an address copied
+out of a node in lower case still matches; Base58Check is compared exactly,
+because there its case is part of the address.
+
 ## Status
 
 Pre-alpha. BIP32 public derivation, the address formats above, the chain
-registry, address validation and the gap-limit index policy are implemented.
-Only Bitcoin and the EVM chains are registered so far.
+registry, address validation, the gap-limit index policy and rescanning a
+branch from addresses seen on-chain are implemented. Only Bitcoin and the EVM
+chains are registered so far.
 
 ## Installation
 

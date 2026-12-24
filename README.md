@@ -174,7 +174,8 @@ The ledger also refuses a key and an encoder that disagree on network. A
 `xpub`, `ypub` or `zpub` only the mainnet ones, because a testnet key encoded
 as `bc1` is an address the mainnet signer never scans; `evm` takes either. The
 same check runs on `restore()`, so a state file edited by hand fails when it is
-loaded rather than after a deposit is lost.
+loaded rather than after a deposit is lost, and a field of the wrong type, such
+as an index written as a string, is refused the same way.
 
 It also refuses a key with no hardened step above it: a master key, or — when
 it derives through a branch — an account reached by a non-hardened index. The

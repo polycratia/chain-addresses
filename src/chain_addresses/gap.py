@@ -46,6 +46,15 @@ _BITCOIN_PREFIX = "bitcoin-"
 
 _CASE_FOLDED_ENCODERS = (P2WPKH, P2TR, EvmAddress)
 
+_STATE_FIELDS: dict[str, tuple[tuple[type, ...], str]] = {
+    "account": ((str,), "a string"),
+    "format": ((str,), "a string"),
+    "branch": ((int, type(None)), "an integer or null"),
+    "gap_limit": ((int,), "an integer"),
+    "next_index": ((int,), "an integer"),
+    "last_used": ((int, type(None)), "an integer or null"),
+}
+
 
 @dataclass(frozen=True)
 class DepositAddress:
@@ -86,6 +95,19 @@ class ScanResult:
 def _check_index(value: int, label: str) -> None:
     if not 0 <= value < HARDENED_OFFSET:
         raise LedgerError(f"{label} {value} is outside the non-hardened range")
+
+
+def _check_state_types(state: Mapping[str, Any]) -> None:
+    for field, (accepted, expected) in _STATE_FIELDS.items():
+        if field not in state:
+            continue
+        value = state[field]
+        # bool is a subclass of int, so true would otherwise pass as index 1.
+        if isinstance(value, bool) or not isinstance(value, accepted):
+            raise LedgerError(
+                f"ledger state field {field} must be {expected}, "
+                f"got {type(value).__name__}"
+            )
 
 
 def _fold(encoder: AddressEncoder, address: str) -> str:
@@ -346,6 +368,7 @@ class AddressLedger:
         missing = sorted({"account", "format"} - set(state))
         if missing:
             raise LedgerError(f"ledger state is missing {', '.join(missing)}")
+        _check_state_types(state)
         return cls(
             ExtendedPublicKey.parse(state["account"]),
             state["format"],

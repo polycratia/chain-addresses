@@ -418,6 +418,34 @@ def test_restore_validates_the_policy_it_is_handed(overrides: dict) -> None:
         AddressLedger.restore({**ledger().state(), **overrides})
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("next_index", "3"),
+        ("gap_limit", "20"),
+        ("branch", "0"),
+        ("last_used", "1"),
+        ("account", 123),
+        ("format", 5),
+        ("next_index", True),
+    ],
+)
+def test_restore_names_a_field_of_the_wrong_type(field: str, value: object) -> None:
+    with pytest.raises(LedgerError) as caught:
+        AddressLedger.restore({**ledger().state(), field: value})
+    message = str(caught.value)
+    assert f"field {field} must be" in message
+    assert message.endswith(f"got {type(value).__name__}")
+
+
+def test_restore_accepts_a_null_branch_and_a_null_last_used_index() -> None:
+    state = {**ledger().state(), "branch": None, "last_used": None}
+    restored = AddressLedger.restore(state)
+    assert restored.branch is None
+    assert restored.last_used is None
+    assert restored.issue().path == "0"
+
+
 def test_restore_rejects_an_account_that_fails_its_checksum() -> None:
     state = ledger().state()
     text = state["account"]
